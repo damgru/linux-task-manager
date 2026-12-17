@@ -317,7 +317,7 @@ impl TaskManager {
                                         }
                                         if ui
                                             .add_enabled(
-                                                !demo::enabled() && !self.busy,
+                                                !demo::enabled() && !self.busy && !self.updates.installing,
                                                 Button::new(
                                                     RichText::new(tr(if available.target.format == "pacman" {
                                                         "Update all system packages"

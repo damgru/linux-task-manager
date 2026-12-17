@@ -52,13 +52,13 @@ pub fn snapshot() -> Snapshot {
                 ..Default::default()
             })
             .collect(),
-        cpu: 12.0,
+        cpu: 98.1,
         load: Some([0.84, 0.72, 0.65]),
-        cpu_name: "Demo 8-Core Processor".into(),
-        cores: 8,
-        mhz: 3600.0,
-        cpu_history: (0..8).map(|i| series(3.0, 18.0, i * 7)).collect(),
-        cpu_total: series(4.0, 14.0, 0),
+        cpu_name: "Demo 14-Core Hybrid Processor".into(),
+        cores: 20,
+        telemetry: Default::default(),
+        cpu_history: vec![Series::new(); 20],
+        cpu_total: Series::new(),
         mem_history: series(32.0, 3.0, 0),
         mem_total: 16 * gib,
         mem_available: 11 * gib,
@@ -112,6 +112,7 @@ pub fn snapshot() -> Snapshot {
         error: None,
         sampled: 1,
     };
+    demo_cpu(&mut snapshot);
     update_process_totals(&mut snapshot.processes);
     snapshot
 }
@@ -144,6 +145,53 @@ pub fn startups() -> Vec<Startup> {
 
 pub fn application_histories(cpu: f32, memory: u64, io: f32) -> [Series; 3] {
     [series(cpu * 0.55, cpu * 0.45, 0), series(memory as f32 * 0.9, memory as f32 * 0.1, 5), series(io * 0.4, io * 0.6, 11)]
+}
+
+fn demo_cpu(snapshot: &mut Snapshot) {
+    use crate::cpu::{Kind, Thread};
+    let c = &mut snapshot.telemetry;
+    c.physical = Some(14);
+    c.critical = Some(100.);
+    c.turbo = Some(true);
+    c.profile = "performance".into();
+    c.heat = Some(true);
+    c.total_ms = Some(685000);
+    c.duration_ms = Some(491);
+    for id in 0..20 {
+        let fast = id < 12;
+        c.threads.push(Thread {
+            id,
+            core: Some((0, if fast { id / 2 } else { id - 6 })),
+            kind: if fast { Kind::Performance } else { Kind::Efficiency },
+            group: Some(if fast { id as usize / 2 } else { id as usize - 12 }),
+            mhz: None,
+            base: Some(if fast { 2600. } else { 1900. }),
+            max: Some(if !fast {
+                4100.
+            } else if (4..8).contains(&id) {
+                5400.
+            } else {
+                5200.
+            }),
+        });
+    }
+    for i in 0..HISTORY {
+        let x = i as f32;
+        let ramp = ((x - 19.) / 10.).clamp(0., 1.);
+        let hot = ((x - 29.) / 18.).clamp(0., 1.);
+        let noise = if i + 1 == HISTORY { 0. } else { (x * 1.7).sin() * 0.5 + (x * 0.42).cos() };
+        let load = (34. + ramp * 64.1 + noise * (6. - 4. * ramp)).min(100.);
+        for (t, h) in c.threads.iter_mut().zip(&mut snapshot.cpu_history) {
+            t.mhz = Some(if t.kind == Kind::Performance {
+                2800. + 1400. * ramp - 1800. * hot + noise * 160.
+            } else {
+                1800. + 1200. * ramp - 1100. * hot + noise * 120.
+            });
+            h.push_back((load + (x * 0.73 + t.id as f32).sin() * (15. - 13. * ramp)).min(100.));
+        }
+        snapshot.cpu_total.push_back(load);
+        c.record(x as f64, load, Some(62. + ramp * 24. + hot * 11. + noise * 1.6));
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ fn fixture() -> TaskManager {
     let process = |pid, parent, name: &str| Process { pid, parent, start: pid as u64, name: name.into(), ..Default::default() };
     TaskManager {
         docker: docker_page::DockerView::default(),
+        updates: Default::default(),
         application: None,
         properties: None,
         metadata_busy: false,
@@ -39,7 +40,8 @@ fn fixture() -> TaskManager {
         last_services: Instant::now(),
         history: HashMap::new(),
         session: Instant::now(),
-        logical: true,
+        release: Default::default(),
+        cpu_detail: None,
         screenshot: Some(PathBuf::from("/tmp/not-written-by-ui-test.png")),
         frames: 0,
         screenshot_requested: false,
@@ -57,6 +59,14 @@ fn render(app: &mut TaskManager, ctx: &Context, events: Vec<Event>, settings: bo
             } else {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 app.toolbar(ui);
+                if app.page == Page::Updates {
+                    app.updates.show(ui, &app.search, false);
+                    return;
+                }
+                if app.page == Page::Performance {
+                    app.performance(ui);
+                    return;
+                }
                 if app.page == Page::Docker {
                     app.docker.show(ui, &app.search, &mut app.settings);
                 } else if app.application.is_some() {
@@ -87,6 +97,7 @@ fn click(app: &mut TaskManager, ctx: &Context, pos: Pos2, button: PointerButton,
 #[test]
 fn interactive_tree_columns_language_and_authorization() {
     i18n::set_language(Language::English);
+    exercise_updates();
     exercise_docker();
     exercise_docker_sorting();
     exercise_docker_columns();
@@ -1151,4 +1162,134 @@ fn docker_column_preferences_validate_and_keep_independent_layouts() {
     assert_eq!(reloaded.docker_image_columns, settings.docker_image_columns);
     assert_eq!(Settings::parse("docker_columns=invalid\n").docker_columns, [0]);
     assert_eq!(Settings::parse("").docker_columns, docker_page::default_columns(false));
+}
+fn exercise_updates() {
+    let mut app = fixture();
+    app.page = Page::Updates;
+    app.updates = update_page::Updates::demo();
+    let ctx = Context::default();
+    let output = render(&mut app, &ctx, vec![], false);
+    let name = text_position(&output, "openssl").unwrap();
+    assert!(text_position(&output, "Update all").is_some());
+    let output = click(&mut app, &ctx, name + vec2(-37., 7.), PointerButton::Primary, false);
+    assert!(text_position(&output, "Update selected (1)").is_some());
+    app.search = "orbit".into();
+    let output = render(&mut app, &ctx, vec![], false);
+    assert!(text_position(&output, "Orbit Browser").is_some());
+    assert!(text_position(&output, "openssl").is_none());
+}
+
+#[test]
+fn about_link_opens_project_repository() {
+    check_about_link(release::Check::Idle, "GitHub", "https://github.com/damgru/linux-task-manager");
+    check_about_link(
+        release::Check::Available(semver::Version::new(1, 2, 3)),
+        "1.2.3",
+        "https://github.com/damgru/linux-task-manager/releases/tag/v1.2.3",
+    );
+}
+fn check_about_link(state: release::Check, caption: &str, url: &str) {
+    let mut app = fixture();
+    app.release = state;
+    let ctx = Context::default();
+    let mut settings = |events| {
+        ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 2000.))), events, ..Default::default() }, |ctx| {
+            CentralPanel::default().show(ctx, |ui| app.settings_ui(ui));
+        })
+    };
+    let output = settings(vec![]);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text().ends_with(caption) => Some(t.pos),
+            _ => None,
+        })
+        .expect("repository link")
+        + vec2(5., 5.);
+    let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    settings(vec![Event::PointerMoved(pos), button(true)]);
+    let output = settings(vec![button(false)]);
+    assert!(output.platform_output.commands.iter().any(|cmd| matches!(cmd, OutputCommand::OpenUrl(link) if link.url == url)));
+}
+
+#[test]
+fn cpu_view_switch_persists_and_details_open() {
+    let config = std::env::temp_dir().join(format!("ltm-cpu-prefs-{}", std::process::id()));
+    if std::env::var_os("LTM_CPU_TEST").is_none() {
+        fs::create_dir(&config).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ui_tests::cpu_view_switch_persists_and_details_open"])
+            .env("LTM_CPU_TEST", &config)
+            .env("XDG_CONFIG_HOME", &config)
+            .status()
+            .unwrap();
+        fs::remove_dir_all(config).unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(config_dir(), PathBuf::from(std::env::var_os("LTM_CPU_TEST").unwrap()));
+    i18n::set_language(Language::English);
+    assert!(!Settings::parse("theme=Light").logical);
+    assert!(!Settings::parse("cpu_view=invalid").logical);
+    let ctx = Context::default();
+    let mut app = fixture();
+    app.page = Page::Performance;
+    app.data = Arc::new(demo::snapshot());
+    app.screenshot = None;
+    render(&mut app, &ctx, vec![], false);
+    let out = render(&mut app, &ctx, vec![], false);
+    assert!(text_position(&out, "2.20 GHz").is_some());
+    assert!(text_position(&out, "CPU temperature").is_some());
+    let logical = text_position(&out, "Logical processors (20)").unwrap() + vec2(4., 4.);
+    let out = click(&mut app, &ctx, logical, PointerButton::Primary, false);
+    assert!(app.settings.logical);
+    let mut reopened = fixture();
+    reopened.settings = Settings::load();
+    assert!(reopened.settings.logical);
+    reopened.page = Page::Performance;
+    reopened.data = app.data.clone();
+    reopened.screenshot = None;
+    let tile = text_position(&out, "CPU 0  P0").unwrap() + vec2(6., 6.);
+    let out = click(&mut reopened, &ctx, tile, PointerButton::Primary, false);
+    assert_eq!(reopened.cpu_detail, Some(cpu_page::Detail::Thread(0)));
+    assert!(text_position(&out, "Base clock").is_some());
+    reopened.cpu_detail = None;
+    render(&mut reopened, &ctx, vec![], false);
+    let out = render(&mut reopened, &ctx, vec![], false);
+    let tab = text_position(&out, "Overview").unwrap() + vec2(4., 4.);
+    let out = click(&mut reopened, &ctx, tab, PointerButton::Primary, false);
+    assert!(!Settings::load().logical);
+    let alert = text_position(&out, "Thermal throttling").unwrap() + vec2(4., 4.);
+    let out = click(&mut reopened, &ctx, alert, PointerButton::Primary, false);
+    assert_eq!(reopened.cpu_detail, Some(cpu_page::Detail::Limits));
+    assert!(text_position(&out, "491 ms").is_some());
+}
+
+#[test]
+#[ignore = "explicit read-only request to the project's public GitHub releases endpoint"]
+fn live_about_release_check() {
+    let mut app = fixture();
+    i18n::set_language(Language::Polish);
+    let ctx = Context::default();
+    let settings = |app: &mut TaskManager, events| {
+        ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(790., 1800.))), events, ..Default::default() }, |ctx| {
+            CentralPanel::default().show(ctx, |ui| app.settings_ui(ui));
+        })
+    };
+    let out = settings(&mut app, vec![]);
+    let pos = text_position(&out, "Sprawdź aktualizacje").unwrap() + vec2(5., 5.);
+    assert!(text_position(&out, "GitHub").unwrap().x < text_position(&out, env!("CARGO_PKG_VERSION")).unwrap().x);
+    let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    settings(&mut app, vec![Event::PointerMoved(pos), button(true)]);
+    settings(&mut app, vec![button(false)]);
+    assert_eq!(app.release, release::Check::Checking);
+    let until = Instant::now() + Duration::from_secs(16);
+    while app.release == release::Check::Checking && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+        app.update_data();
+    }
+    println!("GitHub check: {:?}", app.release);
+    assert!(matches!(app.release, release::Check::Current | release::Check::Available(_)));
+    assert!(text_position(&settings(&mut app, vec![]), "Sprawdź ponownie").is_some());
 }

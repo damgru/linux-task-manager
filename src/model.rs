@@ -187,7 +187,7 @@ pub struct Snapshot {
     pub load: Option<[f32; 3]>,
     pub cpu_name: String,
     pub cores: usize,
-    pub mhz: f32,
+    pub telemetry: crate::cpu::Cpu,
     pub cpu_history: Vec<Series>,
     pub cpu_total: Series,
     pub mem_history: Series,
@@ -226,6 +226,7 @@ struct Previous {
 pub struct Collector {
     previous: HashMap<u32, Previous>,
     cpu_previous: Vec<(u64, u64)>,
+    cpu_probe: crate::cpu::Probe,
     disk_previous: HashMap<String, (u64, u64, u64)>,
     net_previous: HashMap<String, (u64, u64)>,
     users: HashMap<u32, String>,
@@ -318,6 +319,7 @@ impl Collector {
         Self {
             previous: HashMap::new(),
             cpu_previous: Vec::new(),
+            cpu_probe: crate::cpu::Probe::new(),
             disk_previous: HashMap::new(),
             net_previous: HashMap::new(),
             users,
@@ -333,9 +335,14 @@ impl Collector {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last).as_secs_f32().max(0.01);
         self.last = now;
-        let raw = read("/proc/stat");
+        let raw = bounded("/proc/stat", 4 * 1024 * 1024);
         self.snapshot.error =
             if raw.is_empty() { Some("Cannot read /proc. This application requires Linux with procfs mounted.".into()) } else { None };
+        if self.cpu_probe.sync(&mut self.snapshot.telemetry, &raw) {
+            self.cpu_previous.clear();
+            self.snapshot.cpu_history.clear();
+            self.snapshot.cpu_total.clear();
+        }
         let times = cpu_times(&raw);
         self.snapshot.cores = times.len().saturating_sub(1).max(1);
         self.snapshot.cpu_history.resize_with(self.snapshot.cores, Series::new);
@@ -369,7 +376,7 @@ impl Collector {
         let percent = self.snapshot.mem_percent();
         push(&mut self.snapshot.mem_history, percent);
         self.snapshot.uptime = read("/proc/uptime").split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) as u64;
-        self.snapshot.mhz = number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").map(|n| n as f32 / 1000.0).unwrap_or(0.0);
+        self.cpu_probe.sample(&mut self.snapshot.telemetry, self.snapshot.cpu);
         let mut processes = Vec::with_capacity(self.previous.len() + 16);
         let mut next = HashMap::with_capacity(self.previous.len() + 16);
         if let Ok(entries) = fs::read_dir("/proc") {

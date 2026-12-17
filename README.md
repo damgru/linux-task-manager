@@ -8,9 +8,9 @@ A native Linux task manager with a Windows-inspired interface, written in Rust w
 >
 > **Uwaga: aplikacja jest eksperymentalna. Korzystasz z niej wyłącznie na własne ryzyko!** Może kończyć procesy oraz zmieniać ustawienia systemu i zainstalowane pakiety. Błędy mogą spowodować utratę danych lub zakłócić sesję. Zapisz pracę przed wykonaniem działań systemowych.
 
-[Download 0.0.3](https://github.com/damgru/linux-task-manager/releases/tag/v0.0.3) · [Report a bug](https://github.com/damgru/linux-task-manager/issues) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Download 0.0.4](https://github.com/damgru/linux-task-manager/releases/tag/v0.0.4) · [Report a bug](https://github.com/damgru/linux-task-manager/issues) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-![Animated tour: Apps, Processes, CPU, Memory, Disk, Network, GPU, App history, Startup apps, Users, Details, Services, Settings, Application details and Docker — fictional demonstration data](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/demo-tour.gif)
+![Animated tour: Apps, Processes, CPU, Memory, Disk, Network, GPU, App history, Startup apps, Users, Details, Services, Settings, Application details, Docker and Updates — fictional demonstration data](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/demo-tour.gif)
 
 All public screenshots use `--demo`: process names, users, hardware and readings are fictional. Normal operation reads your Linux system. Generated media are release attachments, not source files.
 
@@ -22,21 +22,21 @@ Interfejs obsługuje **język polski i angielski**. Język jest wykrywany na pod
 
 ## Download and run
 
-Version **0.0.3** provides **Linux x86_64** packages. It requires Linux 5.3+, glibc 2.36+ (Debian 12 / Ubuntu 24.04 or newer), X11 or Wayland, and an OpenGL-capable driver. No macOS or Windows builds are published. ARM64 is not yet validated.
+Version **0.0.4** provides **Linux x86_64** packages. It requires Linux 5.3+, glibc 2.36+ (Debian 12 / Ubuntu 24.04 or newer), X11 or Wayland, and an OpenGL-capable driver. No macOS or Windows builds are published. ARM64 is not yet validated.
 
 | Package | Install / run |
 | --- | --- |
-| [Debian / Ubuntu .deb](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/linux-task-manager-0.0.3-linux-x86_64.deb) | `sudo apt install ./linux-task-manager-0.0.3-linux-x86_64.deb` |
-| [AppImage](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/linux-task-manager-0.0.3-linux-x86_64.AppImage) | Mark executable, then double-click or run it |
-| [Portable tar.gz](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/linux-task-manager-0.0.3-linux-x86_64.tar.gz) | Extract and run `./linux-task-manager` |
+| [Debian / Ubuntu .deb](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/linux-task-manager-0.0.4-linux-x86_64.deb) | `sudo apt install ./linux-task-manager-0.0.4-linux-x86_64.deb` |
+| [AppImage](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/linux-task-manager-0.0.4-linux-x86_64.AppImage) | Mark executable, then double-click or run it |
+| [Portable tar.gz](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/linux-task-manager-0.0.4-linux-x86_64.tar.gz) | Extract and run `./linux-task-manager` |
 
-Verify downloads using [SHA256SUMS.txt](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/SHA256SUMS.txt):
+Verify downloads using [SHA256SUMS.txt](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/SHA256SUMS.txt):
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
-Packages are unsigned. AppImage needs working FUSE mounting; if unavailable, run `./linux-task-manager-0.0.3-linux-x86_64.AppImage --appimage-extract-and-run`. It still uses your system graphics libraries and driver. The portable binary requires the same X11/Wayland/OpenGL libraries; see [runtime prerequisites](CONTRIBUTING.md#runtime-libraries).
+Packages are unsigned. AppImage needs working FUSE mounting; if unavailable, run `./linux-task-manager-0.0.4-linux-x86_64.AppImage --appimage-extract-and-run`. It still uses your system graphics libraries and driver. The portable binary requires the same X11/Wayland/OpenGL libraries; see [runtime prerequisites](CONTRIBUTING.md#runtime-libraries).
 
 Launch `linux-task-manager` from the application menu after installing the .deb. Portable and AppImage launches register a per-user menu entry on first normal startup. Run as an ordinary user; a desktop Polkit agent and `pkexec` are needed only for operations requiring administrator permissions. NVIDIA telemetry additionally uses `nvidia-smi` when available.
 
@@ -44,14 +44,18 @@ Launch `linux-task-manager` from the application menu after installing the .deb.
 
 - Separate **Apps** and **Processes** trees, search, sorting, resizable/reorderable columns, and sortable **Total CPU / Total memory** columns including every descendant.
 - Dedicated **Application details** pages with resource graphs, subprocesses, installation metadata and package update checks.
-- CPU/per-core graphs, memory and swap, disks, hardware/virtual network adapters, and available AMD/NVIDIA GPU counters.
+- **Updates** lists available APT, Flatpak, Snap, DNF and pacman updates. Install selected packages or the entire queue, follow progress and review [local update history](docs/usage.md#updates).
+- [CPU overview and logical processors](docs/usage.md#cpu-performance) with clock, temperature and throttling diagnostics where supported.
+- Memory and swap, disks, hardware/virtual network adapters and available AMD/NVIDIA GPU counters.
 - End task, force quit, suspend/resume and lower scheduling priority, with PID reuse protection.
 - Session app history, users, XDG startup controls and system/user systemd services.
 - **Docker** Compose projects, containers and images: resource summaries, sortable/configurable tables, details, logs and confirmed lifecycle/deletion actions.
 - Persistent themes, sampling interval, language, columns, configurable footer counters and default start page; always-on-top through X11/XWayland.
 - `--low-memory`: five-second refresh, no graphs or process history, fewer software-renderer workers.
 
-![CPU graphs with fictional hardware and telemetry](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/demo-cpu.png)
+![Updates with fictional package data](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/demo-updates.png)
+
+![CPU graphs with fictional hardware and telemetry](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/demo-cpu.png)
 
 The UI uses bounded histories and virtualized rows, but OpenGL driver overhead is significant: an earlier software-renderer measurement was about 157 MiB RSS in low-memory mode. This is not an htop-sized memory footprint, and real out-of-memory startup has not been validated. Unavailable counters are marked rather than inferred. Always-on-top needs X11/XWayland; pure Wayland support depends on the compositor. See [full usage and limitations](docs/usage.md).
 
@@ -71,7 +75,7 @@ The **Docker** tab appears when the Docker CLI is available. Browse Compose proj
 
 Docker queries run in background workers against the selected context/host. CPU uses Docker's scale (100% per logical CPU); disk/network I/O counters are cumulative. Unavailable telemetry stays explicit and stale data disables actions. See [Docker usage and limitations](docs/usage.md#docker).
 
-![Docker Compose projects with fictional containers and telemetry](https://github.com/damgru/linux-task-manager/releases/download/v0.0.3/demo-docker-projects.png)
+![Docker Compose projects with fictional containers and telemetry](https://github.com/damgru/linux-task-manager/releases/download/v0.0.4/demo-docker-projects.png)
 
 ## Build and check
 

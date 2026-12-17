@@ -109,6 +109,8 @@ pub fn helper(args: &[String]) -> Result<String, String> {
             let start = args[2].parse::<u64>().map_err(|_| "Invalid process identity")?;
             crate::process_network::measure(pid, start).map(|rate| rate.to_string())
         }
+        Some("upgrade-batch") => crate::package_sources::batch_helper(&args[1..]),
+        Some("upgrade-packages") if args.len() >= 3 => crate::package_sources::helper(&args[1], &args[2..]),
         Some("update") if args.len() == 4 => {
             let target = crate::updates::Target { format: args[1].clone(), package: args[2].clone(), scope: args[3].clone() };
             // User Flatpaks must never be changed from the root helper.

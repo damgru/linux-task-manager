@@ -23,6 +23,22 @@ Use `--low-memory` to start with a smaller window, five-second sampling, no grap
 - **Settings → General → Default start page** chooses the tab opened at launch (default: **Apps**); an existing saved choice is preserved. **Footer** is a dropdown with independent checkboxes for process count, Load, CPU, GPU, Memory and Swap. Selections apply immediately and persist across restarts, including hiding all counters. Process count, CPU and Memory remain visible by default. Load shows Linux averages for 1, 5 and 15 minutes; GPU shows the highest reported utilization across devices, or — when unavailable. Swap shows used / total space. The footer scrolls horizontally when counters do not fit a narrow window; the update state remains visible.
 - Drag the title bar, double-click to maximize, or drag the lower-right corner to resize.
 
+## Application version
+
+In **Settings → About**, click **Check for updates** beside the version number. This makes one on-demand request to the public GitHub Releases API using `/usr/bin/curl`. If a newer stable version is available, follow the link to its release page. The check never installs software and is disabled in demo mode. Use the separate **Updates** page to manage system packages.
+
+## CPU performance
+
+Open **Performance → CPU**. **Overview** is the default. **Logical processors** shows a scrollable grid. The last choice is saved immediately and restored on the next launch. Demo and screenshot sessions leave preferences untouched. Add `--cpu-view logical` to a CPU demo command to start on the grid.
+
+Hover over a graph to compare utilization, clock and temperature at one point in time. The timeline spans up to 60 samples and uses their actual timestamps. A gap in a sensor trace means no reading. Low-memory mode hides graphs and keeps the current measurements.
+
+The clock in the sidebar and overview is the arithmetic mean of the available logical CPU readings. A physical core with two online threads contributes twice when both readings are present. The readings count shows coverage. **Fastest core** uses the highest current reading. The maximum is the highest frequency reported by the driver for the hardware. Enabling boost allows higher frequencies when conditions permit.
+
+When Linux identifies both core types, blue and purple distinguish P-cores and E-cores. The same group label marks threads on one physical core. Click a tile to see the Linux socket and core identifiers, sibling threads, utilization and current, base and maximum clocks.
+
+**Diagnostics** shows the last interval and the thermal and power-limit indicators available on the machine. Click a warning for the same details. The first sample only establishes counter baselines. Missing counters appear as unavailable. Temperature alone does not trigger a throttling warning.
+
 ## Application details
 
 Double-click any application or process row, or right-click and choose **Application details**. The page shows its owner/UID, PID and parent, scheduling priority, thread count, elapsed time (days:hours:minutes:seconds), own RSS and the CPU/RSS/disk totals of its complete current process tree. Shared memory can be counted multiple times. A missing child I/O counter makes the disk total unavailable. Three small graphs retain at most 60 samples taken after opening the page; they are disabled in low-memory mode. Subprocesses include hidden descendants, remain virtualized, can be searched from the title bar, and open their own details on double-click. Right-click a subprocess for its properties or End task.
@@ -94,3 +110,15 @@ Docker polling runs in the background only on its page, no faster than five seco
 ```
 
 `--docker-container <full-id>` and `--docker-image <sha256:id>` open details directly when combined with `--page docker`.
+
+## Updates
+
+Open **Updates** in the sidebar or start with `--page updates`. A background check starts once at launch, or on first opening this page in low-memory mode. **Check again** queries the detected tools. Some of these checks contact package repositories. APT and pacman read local indexes, so refresh those in your distribution's software manager for the latest results. Flatpak checks applications and runtimes separately for user and system installations. Custom installations and standalone AppImages need their own updater.
+
+Search by name or package identifier. Use a source filter to narrow the table. The navigation badge counts outstanding packages across sources. The table shows available sizes and marks APT candidates from security suites. A dash indicates missing metadata. A partial download total ends with `+ ?`. Hover over a row to read the full identifier and versions.
+
+**Update all** covers all listed sources, including rows hidden by a filter. Checking rows changes the button to **Update selected**. The selection survives filtering. Choosing any pacman package selects the entire pacman group and runs a full system upgrade, including newly available packages. Managers can resolve additional dependencies. Each click that includes system packages starts one Polkit authorization for the selected system groups. Cancelling authentication stops the queue. An individual manager failure leaves the remaining groups eligible to run. User Flatpaks run last as the current user and never request administrator access through this helper. A retry is a new operation.
+
+Switch pages freely during a transaction. The footer tracks the queue. APT can report separate download and installation percentages. Otherwise progress counts packages in finished transactions. Expand **Update log** to see messages, including any rates provided by the manager. A follow-up check identifies still-pending packages for **Retry**. Check again if verification failed. A restart notice appears when Linux exposes `/run/reboot-required`. Other systems may require a restart without creating this marker.
+
+**Update history** contains the last 20 runs from this page, with the most recent 32 KiB of output per run. Logs may contain package names, repository URLs and diagnostics. They stay in `$XDG_CONFIG_HOME/linux-task-manager/update-history.json` (default `~/.config/linux-task-manager/update-history.json`). Demo mode uses fictional rows and disables checks, installations and history access.

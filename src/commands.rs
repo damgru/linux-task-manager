@@ -13,7 +13,8 @@ pub struct Output {
     pub error: String,
     truncated: bool,
 }
-fn drain(mut pipe: impl Read) -> (String, bool) {
+pub type Listener = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+fn drain(mut pipe: impl Read, limit: usize, listener: Option<Listener>) -> (String, bool) {
     let mut kept = Vec::new();
     let mut truncated = false;
     let mut buf = [0; 4096];
@@ -21,13 +22,22 @@ fn drain(mut pipe: impl Read) -> (String, bool) {
         if n == 0 {
             break;
         }
-        let remaining = 65536_usize.saturating_sub(kept.len());
+        if let Some(report) = &listener {
+            report(&String::from_utf8_lossy(&buf[..n]));
+        }
+        let remaining = limit.saturating_sub(kept.len());
         truncated |= n > remaining;
         kept.extend_from_slice(&buf[..n.min(remaining)]);
     }
     (String::from_utf8_lossy(&kept).into_owned(), truncated)
 }
 pub fn run(program: &str, args: &[&str], timeout: Option<Duration>) -> Result<Output, String> {
+    execute(program, args, timeout, 65536, None)
+}
+pub fn stream(program: &str, args: &[&str], listener: Listener) -> Result<Output, String> {
+    execute(program, args, None, 65536, Some(listener))
+}
+fn execute(program: &str, args: &[&str], timeout: Option<Duration>, limit: usize, listener: Option<Listener>) -> Result<Output, String> {
     let mut child = Command::new(program)
         .process_group(0)
         .args(args)
@@ -40,8 +50,9 @@ pub fn run(program: &str, args: &[&str], timeout: Option<Duration>) -> Result<Ou
         .map_err(|e| format!("{program}: {e}"))?;
     let stdout = child.stdout.take().ok_or("Output unavailable")?;
     let stderr = child.stderr.take().ok_or("Output unavailable")?;
-    let out = thread::spawn(move || drain(stdout));
-    let err = thread::spawn(move || drain(stderr));
+    let copy = listener.clone();
+    let out = thread::spawn(move || drain(stdout, limit, copy));
+    let err = thread::spawn(move || drain(stderr, limit, listener));
     let began = Instant::now();
     let code = loop {
         match child.try_wait() {
@@ -65,7 +76,10 @@ pub fn run(program: &str, args: &[&str], timeout: Option<Duration>) -> Result<Ou
     Ok(Output { code: code.ok_or("The command timed out.")?, text, error, truncated: out_truncated || err_truncated })
 }
 pub fn query(program: &str, args: &[&str]) -> Result<Output, String> {
-    let output = run(program, args, Some(Duration::from_secs(30)))?;
+    inventory(program, args, 65536)
+}
+pub fn inventory(program: &str, args: &[&str], limit: usize) -> Result<Output, String> {
+    let output = execute(program, args, Some(Duration::from_secs(30)), limit, None)?;
     if output.truncated {
         Err("The command output was too large to verify. Use your software manager.".into())
     } else {

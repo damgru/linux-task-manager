@@ -1,6 +1,8 @@
 mod app_details;
 mod application_page;
 mod commands;
+mod cpu;
+mod cpu_page;
 mod demo;
 mod desktop;
 mod docker;
@@ -8,10 +10,13 @@ mod docker_page;
 mod gpu;
 mod integration;
 mod model;
+mod package_sources;
 mod privilege;
 mod process_network;
+mod release;
 #[cfg(test)]
 mod ui_tests;
+mod update_page;
 mod updates;
 use privilege::{permission_denied, PrivilegedAction, ProcessAction};
 mod i18n;
@@ -44,6 +49,7 @@ enum Page {
     Details,
     Services,
     Docker,
+    Updates,
     Settings,
 }
 impl Page {
@@ -58,10 +64,11 @@ impl Page {
             Self::Details => "Details",
             Self::Services => "Services",
             Self::Docker => "Docker",
+            Self::Updates => "Updates",
             Self::Settings => "Settings",
         }
     }
-    fn all() -> [Self; 10] {
+    fn all() -> [Self; 11] {
         [
             Self::Apps,
             Self::Processes,
@@ -72,6 +79,7 @@ impl Page {
             Self::Details,
             Self::Services,
             Self::Docker,
+            Self::Updates,
             Self::Settings,
         ]
     }
@@ -85,6 +93,7 @@ impl Page {
             Self::Users => 4,
             Self::Services => 6,
             Self::Docker => 10,
+            Self::Updates => 12,
             Self::Settings => 7,
         }
     }
@@ -173,6 +182,7 @@ impl FooterItem {
     }
 }
 struct Settings {
+    logical: bool,
     theme: String,
     start: Page,
     interval: u64,
@@ -192,6 +202,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            logical: false,
             theme: "Dark".into(),
             start: Page::Apps,
             interval: 1000,
@@ -223,6 +234,7 @@ impl Settings {
         for l in text.lines() {
             if let Some((k, v)) = l.split_once('=') {
                 match k {
+                    "cpu_view" => s.logical = v == "logical",
                     "theme" => s.theme = v.into(),
                     "start" => s.start = Page::from(v),
                     "interval" => s.interval = v.parse().unwrap_or(1000),
@@ -277,7 +289,8 @@ impl Settings {
         let mut widths: Vec<_> = self.column_widths.iter().collect();
         widths.sort_by(|a, b| a.0.cmp(b.0));
         format!(
-                "theme={}\nstart={}\ninterval={}\ntop={}\nlow={}\nconfirm={}\nlanguage={}\ntree={}\ncolumns={}\ndetail_columns={}\nhide_virtual_networks={}\ncolumns_version=3\nfooter={}\ncolumn_widths={}\ndocker_columns={}\ndocker_image_columns={}\n",
+                "cpu_view={}\ntheme={}\nstart={}\ninterval={}\ntop={}\nlow={}\nconfirm={}\nlanguage={}\ntree={}\ncolumns={}\ndetail_columns={}\nhide_virtual_networks={}\ncolumns_version=3\nfooter={}\ncolumn_widths={}\ndocker_columns={}\ndocker_image_columns={}\n",
+                if self.logical { "logical" } else { "overview" },
                 self.theme,
                 self.start.title().to_lowercase().replace(' ', "-"),
                 self.interval,
@@ -307,6 +320,7 @@ struct HistoryRow {
     last_seen: Instant,
 }
 enum Worker {
+    Release(release::Check),
     Application((u32, u64), app_details::Metadata),
     UpdateCheck((u32, u64), Result<Option<updates::Available>, String>),
     Updated((u32, u64), Result<(), String>),
@@ -318,6 +332,7 @@ enum Worker {
 }
 struct TaskManager {
     docker: docker_page::DockerView,
+    updates: update_page::Updates,
     application: Option<application_page::ApplicationView>,
     properties: Option<Process>,
     metadata_busy: bool,
@@ -349,7 +364,8 @@ struct TaskManager {
     last_services: Instant,
     history: HashMap<(u32, u64), HistoryRow>,
     session: Instant,
-    logical: bool,
+    release: release::Check,
+    cpu_detail: Option<cpu_page::Detail>,
     screenshot: Option<PathBuf>,
     frames: u32,
     screenshot_requested: bool,
@@ -528,6 +544,11 @@ fn icon(p: &Painter, c: Pos2, kind: usize, color: Color32) {
             p.line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 5.0)], st);
             p.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st);
         }
+        12 => {
+            p.circle_stroke(c, 8., st);
+            p.line_segment([c + vec2(0., -5.), c + vec2(0., 4.)], st);
+            p.add(Shape::line(vec![c + vec2(-4., 0.), c + vec2(0., 4.), c + vec2(4., 0.)], st));
+        }
         10 | 11 => {
             for (x, y) in [(-7.0, -3.0), (-1.0, -3.0), (5.0, -3.0), (-1.0, -9.0)] {
                 p.rect_stroke(Rect::from_min_size(c + vec2(x, y), vec2(5.0, 5.0)), 0.0, st, StrokeKind::Inside);
@@ -604,6 +625,9 @@ impl TaskManager {
         if let Some(value) = std::env::args().skip_while(|v| v != "--language").nth(1) {
             settings.language = Language::from(&value);
         }
+        if demo::enabled() && std::env::args().skip_while(|v| v != "--cpu-view").nth(1).as_deref() == Some("logical") {
+            settings.logical = true;
+        }
         i18n::set_language(settings.language);
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = if settings.theme == "Light" { Visuals::light() } else { Visuals::dark() };
@@ -622,6 +646,7 @@ impl TaskManager {
         monitor.interval.store(if settings.low_memory { 5000 } else { settings.interval }, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         Self {
+            updates: Default::default(),
             docker: docker_page::DockerView::new(&cc.egui_ctx),
             application: None,
             properties: None,
@@ -654,7 +679,8 @@ impl TaskManager {
             last_services: Instant::now() - Duration::from_secs(60),
             history: HashMap::new(),
             session: Instant::now(),
-            logical: true,
+            release: Default::default(),
+            cpu_detail: None,
             screenshot,
             frames: 0,
             screenshot_requested: false,
@@ -669,6 +695,7 @@ impl TaskManager {
         self.message = Some((tr(&message).into(), error, Instant::now()));
     }
     fn switch(&mut self, page: Page) {
+        self.cpu_detail = None;
         self.application = None;
         self.properties = None;
         if self.page != page {
@@ -788,6 +815,7 @@ impl TaskManager {
             .retain(|key, (_, at)| at.elapsed() < Duration::from_secs(10) && self.data.processes.iter().any(|p| (p.pid, p.start) == *key));
         while let Ok(result) = self.rx.try_recv() {
             match result {
+                Worker::Release(result) => self.release = result,
                 Worker::UpdateCheck(key, result) => {
                     if let Some(view) = self.application.as_mut().filter(|a| a.key() == key) {
                         view.update = match result {
@@ -798,6 +826,7 @@ impl TaskManager {
                     }
                 }
                 Worker::Updated(key, result) => {
+                    self.updates.invalidate();
                     self.busy = false;
                     if let Some(view) = self.application.as_mut().filter(|a| a.key() == key) {
                         view.update = match &result {
@@ -902,7 +931,9 @@ impl TaskManager {
                                 vec2(width - 53.0, 24.0),
                                 TextEdit::singleline(&mut self.search)
                                     .frame(false)
-                                    .hint_text(tr(if self.page == Page::Docker {
+                                    .hint_text(tr(if self.page == Page::Updates {
+                                        "Search apps or packages"
+                                    } else if self.page == Page::Docker {
                                         "Search projects, containers or images"
                                     } else {
                                         "Type a name, user, or PID to search"
@@ -928,6 +959,7 @@ impl TaskManager {
                     match i {
                         0 => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
                         1 => ctx.send_viewport_cmd(ViewportCommand::Maximized(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)))),
+                        _ if self.updates.installing => self.notify("Wait for package updates to finish before closing.", true),
                         _ => ctx.send_viewport_cmd(ViewportCommand::Close),
                     }
                 }
@@ -960,7 +992,7 @@ impl TaskManager {
             });
     }
     fn nav_item(&mut self, ui: &mut Ui, page: Page, width: f32) {
-        let (r, resp) = ui.allocate_exact_size(vec2(width - 12.0, 44.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(width - 12.0, if ui.ctx().screen_rect().height() < 700. { 38. } else { 44. }), Sense::click());
         let active = self.page == page;
         if active || resp.hovered() {
             ui.painter().rect_filled(r, 5.0, if active { card(ui.ctx()) } else { card(ui.ctx()).gamma_multiply(0.8) });
@@ -974,11 +1006,29 @@ impl TaskManager {
         if !self.collapsed && width > 100.0 {
             text(ui.painter(), pos2(r.left() + 52.0, r.center().y), page.title(), 15.0, fg(ui.ctx()));
         }
+        if page == Page::Updates {
+            let n = self.updates.count();
+            if n > 0 {
+                let center = if width > 100. { r.right_center() - vec2(25., 0.) } else { r.right_top() + vec2(-5., 7.) };
+                ui.painter().rect_filled(Rect::from_center_size(center, vec2(if width > 100. { 42. } else { 25. }, 18.)), 9., ACCENT);
+                ui.painter().text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    if width < 100. && n > 99 { "99+".into() } else { n.to_string() },
+                    FontId::proportional(11.),
+                    Color32::BLACK,
+                );
+            }
+        }
         if resp.on_hover_text(tr(page.title())).clicked() {
             self.switch(page);
         }
     }
     fn toolbar(&mut self, ui: &mut Ui) {
+        if self.page == Page::Updates {
+            self.updates.toolbar(ui);
+            return;
+        }
         if self.page == Page::Docker {
             self.docker.toolbar(ui, &mut self.settings);
             return;
@@ -1097,7 +1147,9 @@ impl TaskManager {
         TopBottomPanel::bottom("status").exact_height(30.0).frame(Frame::NONE.fill(bg(ctx))).show(ctx, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
-                let t = if demo::enabled() {
+                let t = if self.updates.installing {
+                    self.updates.progress_title()
+                } else if demo::enabled() {
                     "Demo · fictional data".into()
                 } else if self.settings.interval == 0 {
                     "Updates paused".into()
@@ -1569,14 +1621,7 @@ impl TaskManager {
                 let sidebar_w = 230.0;
                 ui.set_width(sidebar_w);
                 ui.add_space(10.0);
-                self.resource_item(
-                    ui,
-                    Resource::Cpu,
-                    ("CPU", &format!("{:.0}%  {:.2} GHz", data.cpu, data.mhz / 1000.0)),
-                    &data.cpu_total,
-                    CYAN,
-                    100.0,
-                );
+                self.resource_item(ui, Resource::Cpu, ("CPU", &cpu_page::sidebar(&data)), &data.cpu_total, CYAN, 100.0);
                 self.resource_item(
                     ui,
                     Resource::Memory,
@@ -1629,65 +1674,7 @@ impl TaskManager {
             ui.set_width(main.width());
             ui.add_space(20.0);
             match self.resource {
-                Resource::Cpu => {
-                    self.perf_heading(ui, "CPU", &data.cpu_name);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(tr("% Utilization")).size(13.0).color(muted(ui.ctx())));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.checkbox(&mut self.logical, tr("Logical processors"));
-                        });
-                    });
-                    if self.settings.low_memory {
-                        self.low_memory_graph(ui);
-                    } else {
-                        let count = if self.logical { data.cores.clamp(1, 64) } else { 1 };
-                        let columns = if count == 1 {
-                            1
-                        } else if count <= 4 {
-                            2
-                        } else {
-                            4
-                        };
-                        let rows = count.div_ceil(columns);
-                        let size = vec2(ui.available_width(), (ui.available_height() - 190.0).max(180.0));
-                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                        for i in 0..count {
-                            let w = (r.width() - 5.0 * (columns - 1) as f32) / columns as f32;
-                            let h = (r.height() - 5.0 * (rows - 1) as f32) / rows as f32;
-                            let cr =
-                                Rect::from_min_size(r.min + vec2((i % columns) as f32 * (w + 5.0), (i / columns) as f32 * (h + 5.0)), vec2(w, h));
-                            let history = if self.logical { data.cpu_history.get(i).unwrap_or(&data.cpu_total) } else { &data.cpu_total };
-                            graph(ui, cr, history, 100.0, CYAN, true, true);
-                        }
-                        if data.cores > 64 && self.logical {
-                            ui.label(tr("Showing the first 64 logical processors."));
-                        }
-                        self.time_axis(ui);
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal_top(|ui| {
-                        metric(ui, "Utilization", format!("{:.0}%", data.cpu));
-                        ui.add_space(22.0);
-                        metric(ui, "Speed", if data.mhz > 0.0 { format!("{:.2} GHz", data.mhz / 1000.0) } else { "Not reported".into() });
-                        ui.add_space(24.0);
-                        ui.vertical(|ui| {
-                            ui.label(format!("{}: {}", tr("Logical processors"), data.cores));
-                            ui.label(format!("{}: {}", tr("Architecture"), std::env::consts::ARCH));
-                            ui.label(format!("{}: {:.1} ms", tr("Collector time"), data.scan_ms));
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        metric(ui, "Processes", data.processes.len().to_string());
-                        ui.add_space(20.0);
-                        metric(ui, "Threads", data.threads.to_string());
-                        ui.add_space(20.0);
-                        metric(
-                            ui,
-                            "Up time",
-                            format!("{}:{:02}:{:02}:{:02}", data.uptime / 86400, data.uptime / 3600 % 24, data.uptime / 60 % 60, data.uptime % 60),
-                        );
-                    });
-                }
+                Resource::Cpu => self.cpu_page(ui, &data),
                 Resource::Memory => {
                     self.perf_heading(ui, "Memory", &bytes(data.mem_total));
                     ui.label(RichText::new(tr("Memory usage")).color(muted(ui.ctx())));
@@ -2237,8 +2224,44 @@ impl TaskManager {
                     ui.label(RichText::new(tr("About")).strong().size(16.0));
                     ui.add_space(10.0);
                     Self::setting_card(ui, 1, "Task Manager for Linux", "Rust + egui · native rendering · no browser runtime", |ui| {
+                        ui.set_width(325.);
+                        let checking = self.release == release::Check::Checking;
+                        let label = match self.release {
+                            release::Check::Idle => "Check for updates",
+                            release::Check::Checking => "Checking for updates…",
+                            _ => "Check again",
+                        };
+                        if ui.add_enabled(!demo::enabled() && !checking, Button::new(tr(label))).clicked() {
+                            self.release = release::Check::Checking;
+                            let tx = self.tx.clone();
+                            let repaint = ctx.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(Worker::Release(release::check()));
+                                repaint.request_repaint();
+                            });
+                        }
                         ui.label(env!("CARGO_PKG_VERSION"));
+                        ui.separator();
+                        ui.add_enabled(
+                            !demo::enabled(),
+                            Hyperlink::from_label_and_url(RichText::new("GitHub").underline(), env!("CARGO_PKG_REPOSITORY")),
+                        );
                     });
+                    match &self.release {
+                        release::Check::Available(version) => {
+                            ui.hyperlink_to(
+                                format!("{} {version}", tr("Download version")),
+                                format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY")),
+                            );
+                        }
+                        release::Check::Current => {
+                            ui.label(tr("No newer stable version is available."));
+                        }
+                        release::Check::Failed(message) => {
+                            ui.colored_label(ACCENT, tr(message));
+                        }
+                        _ => {}
+                    }
                     ui.add_space(12.0);
                     ui.label(RichText::new(tr("Process data: /proc · GPU: nvidia-smi / sysfs · Services: systemd")).small().color(muted(&ctx)));
                 });
@@ -2257,12 +2280,12 @@ impl TaskManager {
         Frame::NONE.fill(card(&ctx)).corner_radius(4.0).inner_margin(Margin::symmetric(22, 18)).show(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 43.0), Sense::hover());
             icon(ui.painter(), pos2(r.left() + 14.0, r.center().y), kind, fg(&ctx));
-            let labels = Rect::from_min_max(r.min + vec2(52.0, 0.0), pos2(r.right() - 225.0, r.bottom()));
+            let control_rect = Rect::from_min_max(pos2(r.right() - 210.0, r.top()), r.max);
+            let controls = ui.scope_builder(UiBuilder::new().max_rect(control_rect).layout(Layout::right_to_left(Align::Center)), control);
+            let labels = Rect::from_min_max(r.min + vec2(52.0, 0.0), pos2(controls.response.rect.left().min(control_rect.left()) - 15., r.bottom()));
             let painter = ui.painter().with_clip_rect(labels);
             text(&painter, pos2(labels.left(), r.top() + 12.0), title, 16.0, fg(&ctx));
             text(&painter, pos2(labels.left(), r.top() + 33.0), description, 13.0, muted(&ctx));
-            let control_rect = Rect::from_min_max(pos2(r.right() - 210.0, r.top()), r.max);
-            ui.scope_builder(UiBuilder::new().max_rect(control_rect).layout(Layout::right_to_left(Align::Center)), control);
         });
     }
     fn dialogs(&mut self, ctx: &Context) {
@@ -2439,6 +2462,13 @@ impl TaskManager {
 impl eframe::App for TaskManager {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.frames += 1;
+        if let Some(ok) = self.updates.poll(ctx, self.page == Page::Updates, self.settings.low_memory) {
+            self.notify(if ok { "Updates completed." } else { "Check the update log for failures or unverified results." }, !ok);
+        }
+        if self.updates.installing && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.notify("Wait for package updates to finish before closing.", true);
+        }
         self.update_data();
         if let Some(result) = self.docker.poll(ctx, self.page == Page::Docker, self.settings.interval, self.settings.low_memory) {
             match result {
@@ -2475,7 +2505,7 @@ impl eframe::App for TaskManager {
                 }));
             }
         }
-        if ctx.input(|i| i.key_pressed(Key::Delete)) && !ctx.wants_keyboard_input() && self.properties.is_none() {
+        if self.page != Page::Updates && ctx.input(|i| i.key_pressed(Key::Delete)) && !ctx.wants_keyboard_input() && self.properties.is_none() {
             if self.page == Page::Docker {
                 self.docker.ask_delete();
             } else {
@@ -2517,6 +2547,7 @@ impl eframe::App for TaskManager {
                 Page::History => self.history_table(ui),
                 Page::Users => self.users_table(ui),
                 Page::Settings => self.settings_ui(ui),
+                Page::Updates => self.updates.show(ui, &self.search, self.busy || self.authorization.is_some()),
                 Page::Docker => self.docker.show(ui, &self.search, &mut self.settings),
             }
         });
@@ -2598,7 +2629,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--help") {
-        println!("Task Manager for Linux {}\n  --demo                  Fictional data; no system actions or saved settings\n  --version               Print version\n  --screenshot <file.png>  Capture after 120 frames, then exit\n  --page <apps|processes|performance|app-history|startup-apps|users|details|services|docker|settings>\n  --docker-view <projects|containers|images>\n  --docker-container <id> / --docker-image <id> / --docker-project <name>\n  --application <pid>      Open application details for a process\n  --resource <cpu|memory|disk|network|gpu>\n  --language <auto|en|pl>  Interface language\n  --low-memory             Start with reduced refresh and no graphs\n  --self-test              Check live procfs and terminate a disposable child", env!("CARGO_PKG_VERSION"));
+        println!("Task Manager for Linux {}\n  --demo                  Fictional data; no system actions or saved settings\n  --version               Print version\n  --screenshot <file.png>  Capture after 120 frames, then exit\n  --page <apps|processes|performance|app-history|startup-apps|users|details|services|docker|updates|settings>\n  --docker-view <projects|containers|images>\n  --docker-container <id> / --docker-image <id> / --docker-project <name>\n  --application <pid>      Open application details for a process\n  --cpu-view logical      Show logical processors in demo mode\n  --resource <cpu|memory|disk|network|gpu>\n  --language <auto|en|pl>  Interface language\n  --low-memory             Start with reduced refresh and no graphs\n  --self-test              Check live procfs and terminate a disposable child", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let arg = |key: &str| args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned();

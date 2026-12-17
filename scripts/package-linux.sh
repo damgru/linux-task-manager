@@ -49,7 +49,7 @@ Maintainer: damgru <damgru@users.noreply.github.com>
 Homepage: https://github.com/damgru/linux-task-manager
 Installed-Size: $size
 Depends: libc6 (>= 2.36), libgcc-s1, libx11-6, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1
-Recommends: pkexec, polkitd
+Recommends: pkexec, polkitd, curl
 Description: Native Linux task manager with a Windows-inspired interface
  Monitor processes and resources, manage tasks and systemd services.
  English and Polish interfaces; runs as an ordinary user.

@@ -4,6 +4,13 @@ This project uses semantic versions and records user-visible changes here. Relea
 
 ## Unreleased
 
+## 0.0.4 — 2026-12-17
+
+- Expand Performance → CPU with synchronized load, clock and temperature graphs, per-thread P/E details and hardware limit diagnostics. Remember the selected CPU view. Replace the CPU 0 clock with the average of reported logical CPU frequencies.
+- Open the project repository from the GitHub link next to the version in Settings → About.
+- Check for newer stable GitHub releases from Settings → About and open the matching download page.
+- Add Updates with a pending count, search, source filters, selection, background installation, per-source verification, retry, reboot notice and local transaction history for APT, Flatpak, Snap, DNF and pacman.
+- Request Polkit authorization once per update queue covering all selected system package managers. User Flatpaks remain unprivileged.
 - Limit untrusted `.desktop` metadata to 64 KiB and SVG icons to 2 MiB. Replace toggled startup entries atomically so a destination symlink cannot redirect the write to another user file.
 - Keep administrator-assisted process signals bound to a validated `pidfd`. Do not elevate priority changes because Linux's PID-based priority API cannot pin the validated process identity.
 
